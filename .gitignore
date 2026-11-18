@@ -1,6 +1,8 @@
-CLAUDE.md
-PAI WM9QF-15 Individual - Coursework Brief and Front Sheet PGT.docx
-Reflective Report Guidance.docx
-Claude outputs/
-docs/
-sql/
+.venv/
+.venv-1/
+__pycache__/
+*.db
+.streamlit/secrets.toml
+logs/
+exports/
+.DS_Store
