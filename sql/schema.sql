@@ -1,5 +1,11 @@
 -- Supermarket Basket Analytics System: Phase 1 star schema (SQLite)
 -- Source columns: Member_number, Date, itemDescription
+-- Star Schema
+--                  dim_date
+--                     │
+-- dim_member ── fact_basket_item ── dim_item
+--                     │
+--                 dim_basket
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS dim_member (

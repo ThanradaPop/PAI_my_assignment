@@ -1,0 +1,23 @@
+# config.yaml
+data:
+  raw_csv: data/raw/Supermarket_dataset_PAI.csv
+  date_format: "%d-%m-%Y"
+  required_columns: [Member_number, Date, itemDescription]
+
+database:
+  path: basket.db
+  schema: sql/schema.sql
+
+analytics:
+  top_k: 10              # จำนวนสินค้ายอดนิยมที่แสดง
+  min_cooccurrence: 2    # น้ำหนักขั้นต่ำของ edge ในกราฟ
+
+forecast:
+  method: holt           # holt หรือ moving_average
+  horizon_months: 3
+
+llm:
+  provider: typhoon      # typhoon | ollama | template
+  model: typhoon-v2.5-30b-a3b-instruct
+  base_url: https://api.opentyphoon.ai/v1
+  temperature: 0.3
