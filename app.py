@@ -145,17 +145,38 @@ with tab_home:
         ["➕ Add", "🔍 View basket", "✏️ Update", "🗑️ Delete"]
     )
 
+    def _valid_basket_key(key: str) -> tuple[bool, str]:
+        """Validate basket key format NNNN|YYYY-MM-DD with date ≤ today."""
+        import re
+        if not re.fullmatch(r"\d{4}\|\d{4}-\d{2}-\d{2}", key.strip()):
+            return False, "Basket key must be in format `1808|2015-01-15` (4-digit member number)."
+        try:
+            d = date.fromisoformat(key.strip().split("|")[1])
+        except ValueError:
+            return False, "Date part is not a valid date."
+        if d > date.today():
+            return False, f"Date cannot be in the future (today is {date.today()})."
+        return True, ""
+
     with crud_add:
         with st.form("add_form"):
             a1, a2, a3, a4 = st.columns([2, 2, 3, 1])
-            member_no     = a1.number_input("Member number", min_value=1000, max_value=9999, value=1808, step=1)
-            purchase_date = a2.date_input("Date", value=date(2015, 1, 1))
+            member_no     = a1.number_input("Member number (1000–9999)", min_value=1000, max_value=9999, value=1808, step=1)
+            purchase_date = a2.date_input("Date (≤ today)", value=date(2015, 1, 1), max_value=date.today())
             item_name     = a3.text_input("Item name (exact, lowercase)")
             quantity      = a4.number_input("Qty", min_value=1, value=1, step=1)
             submitted     = st.form_submit_button("Add record", type="primary")
         if submitted:
+            errors = []
+            if not (1000 <= int(member_no) <= 9999):
+                errors.append("Member number must be a 4-digit number (1000–9999).")
+            if purchase_date > date.today():
+                errors.append(f"Date cannot be in the future (today is {date.today()}).")
             if not item_name.strip():
-                st.error("Item name cannot be empty.")
+                errors.append("Item name cannot be empty.")
+            if errors:
+                for e in errors:
+                    st.error(e)
             else:
                 try:
                     repo.add_record(int(member_no), purchase_date, item_name.strip().lower(), int(quantity))
@@ -169,12 +190,16 @@ with tab_home:
         basket_key_v = v1.text_input("Basket key (Member_number|YYYY-MM-DD)", placeholder="1808|2015-01-15", key="bk_view")
         v2.markdown("<br>", unsafe_allow_html=True)
         if v2.button("Load", type="primary", key="btn_load"):
-            df_basket = repo.get_basket(basket_key_v.strip())
-            if df_basket.empty:
-                st.warning("Basket not found.")
+            ok, msg = _valid_basket_key(basket_key_v)
+            if not ok:
+                st.error(msg)
             else:
-                st.dataframe(df_basket, width="stretch")
-                st.caption(f"{len(df_basket)} item(s) · total qty {df_basket['quantity'].sum()}")
+                df_basket = repo.get_basket(basket_key_v.strip())
+                if df_basket.empty:
+                    st.warning("Basket not found.")
+                else:
+                    st.dataframe(df_basket, width="stretch")
+                    st.caption(f"{len(df_basket)} item(s) · total qty {df_basket['quantity'].sum()}")
 
     with crud_update:
         with st.form("update_form"):
@@ -184,15 +209,19 @@ with tab_home:
             new_qty      = u3.number_input("New qty", min_value=1, value=1, step=1)
             submitted_u  = st.form_submit_button("Update", type="primary")
         if submitted_u:
-            try:
-                rows = repo.update_quantity(basket_key_u.strip(), item_u, int(new_qty))
-                if rows:
-                    get_all_records.clear()
-                    st.success(f"Updated '{item_u}' in basket {basket_key_u} → qty {int(new_qty)}")
-                else:
-                    st.warning("No matching record found.")
-            except Exception as e:
-                st.error(f"Error: {e}")
+            ok, msg = _valid_basket_key(basket_key_u)
+            if not ok:
+                st.error(msg)
+            else:
+                try:
+                    rows = repo.update_quantity(basket_key_u.strip(), item_u, int(new_qty))
+                    if rows:
+                        get_all_records.clear()
+                        st.success(f"Updated '{item_u}' in basket {basket_key_u} → qty {int(new_qty)}")
+                    else:
+                        st.warning("No matching record found.")
+                except Exception as e:
+                    st.error(f"Error: {e}")
 
     with crud_delete:
         del_mode = st.radio("Delete", ["Whole basket", "One item from basket"], horizontal=True, label_visibility="collapsed")
@@ -206,20 +235,24 @@ with tab_home:
             if not confirmed:
                 st.error("Please tick the confirmation checkbox.")
             else:
-                try:
-                    if del_mode == "Whole basket":
-                        rows = repo.delete_basket(basket_key_d.strip())
-                        msg  = f"Deleted basket '{basket_key_d}' ({rows} row(s) affected)."
-                    else:
-                        rows = repo.delete_item_from_basket(basket_key_d.strip(), item_d)
-                        msg  = f"Removed '{item_d}' from basket '{basket_key_d}' ({rows} row(s))."
-                    if rows:
-                        get_all_records.clear()
-                        st.success(msg)
-                    else:
-                        st.warning("No matching record found.")
-                except Exception as e:
-                    st.error(f"Error: {e}")
+                ok, msg = _valid_basket_key(basket_key_d)
+                if not ok:
+                    st.error(msg)
+                else:
+                    try:
+                        if del_mode == "Whole basket":
+                            rows = repo.delete_basket(basket_key_d.strip())
+                            msg  = f"Deleted basket '{basket_key_d}' ({rows} row(s) affected)."
+                        else:
+                            rows = repo.delete_item_from_basket(basket_key_d.strip(), item_d)
+                            msg  = f"Removed '{item_d}' from basket '{basket_key_d}' ({rows} row(s))."
+                        if rows:
+                            get_all_records.clear()
+                            st.success(msg)
+                        else:
+                            st.warning("No matching record found.")
+                    except Exception as e:
+                        st.error(f"Error: {e}")
 
     st.divider()
 
@@ -234,14 +267,58 @@ with tab_home:
     if search:
         df_rec = df_rec[df_rec["item_name"].str.contains(search, case=False, na=False)]
     if member_in.strip():
-        try:
-            df_rec = df_rec[df_rec["member_number"] == int(member_in.strip())]
-        except ValueError:
-            st.warning("Member number must be an integer.")
+        raw = member_in.strip()
+        if not raw.isdigit() or not (1000 <= int(raw) <= 9999):
+            st.warning("Member number must be a 4-digit number (1000–9999).")
+        else:
+            df_rec = df_rec[df_rec["member_number"] == int(raw)]
     df_rec = df_rec.head(limit_sel)
 
     st.dataframe(df_rec, width="stretch", height=480)
     st.caption(f"Showing {len(df_rec):,} records")
+
+    # ── Export transaction records ─────────────────────────────────────────────
+    if not df_rec.empty:
+        import io as _io
+        ex_c1, ex_c2, ex_c3, ex_c4 = st.columns(4)
+
+        ex_c1.download_button(
+            "📥 CSV",
+            data=df_rec.to_csv(index=False).encode("utf-8"),
+            file_name="transactions.csv",
+            mime="text/csv",
+            width="stretch",
+            key="home_dl_csv",
+        )
+        _xl_buf = _io.BytesIO()
+        with __import__("pandas").ExcelWriter(_xl_buf, engine="openpyxl") as _w:
+            df_rec.to_excel(_w, index=False, sheet_name="Transactions")
+        ex_c2.download_button(
+            "📥 Excel",
+            data=_xl_buf.getvalue(),
+            file_name="transactions.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+            key="home_dl_excel",
+        )
+        _pq_buf = _io.BytesIO()
+        df_rec.to_parquet(_pq_buf, index=False)
+        ex_c3.download_button(
+            "📥 Parquet",
+            data=_pq_buf.getvalue(),
+            file_name="transactions.parquet",
+            mime="application/octet-stream",
+            width="stretch",
+            key="home_dl_parquet",
+        )
+        ex_c4.download_button(
+            "📥 JSON",
+            data=df_rec.to_json(orient="records", date_format="iso").encode("utf-8"),
+            file_name="transactions.json",
+            mime="application/json",
+            width="stretch",
+            key="home_dl_json",
+        )
 
     with st.expander("📂 Re-import from CSV (optional)", expanded=False):
         uploaded = st.file_uploader("CSV with Member_number, Date, itemDescription", type="csv")
