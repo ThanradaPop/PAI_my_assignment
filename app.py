@@ -31,6 +31,39 @@ st.markdown("""
 <style>
 [data-testid="stSidebar"]       { display: none !important; }
 [data-testid="collapsedControl"]{ display: none !important; }
+
+/* ── Tab navigation styling ─────────────────────────────────────── */
+.stTabs [data-baseweb="tab-list"] {
+    background-color: #EEF0F3;
+    padding: 5px 6px;
+    border-radius: 12px;
+    gap: 4px;
+}
+.stTabs [data-baseweb="tab"] {
+    height: 44px;
+    padding: 0 24px;
+    border-radius: 9px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    color: #5E6A75;
+    background-color: transparent;
+    border: none !important;
+    transition: background 0.15s, color 0.15s;
+}
+.stTabs [data-baseweb="tab"]:hover {
+    background-color: rgba(5,28,44,0.09);
+    color: #051C2C;
+}
+.stTabs [aria-selected="true"][data-baseweb="tab"] {
+    background-color: #051C2C !important;
+    color: white !important;
+    box-shadow: 0 2px 8px rgba(5,28,44,0.18);
+}
+.stTabs [data-baseweb="tab-highlight"],
+.stTabs [data-baseweb="tab-border"] {
+    display: none;
+}
 </style>""", unsafe_allow_html=True)
 
 # ── shared resources ──────────────────────────────────────────────────────────
@@ -109,12 +142,9 @@ def section_badge(label: str, color: str) -> None:
 # ── header ────────────────────────────────────────────────────────────────────
 
 st.markdown("""
-<h1 style="font-size:1.75rem;font-weight:800;color:#051C2C;margin-bottom:0.1rem">
+<h1 style="font-size:1.75rem;font-weight:800;color:#051C2C;margin-bottom:0.5rem">
   🛒 Supermarket Basket Data Management &amp; AI-Ready Analytics System
-</h1>
-<p style="color:#5E6A75;margin:0 0 0.5rem 0;font-size:0.95rem">
-  WM9QF-15 · Warwick WMG
-</p>""", unsafe_allow_html=True)
+</h1>""", unsafe_allow_html=True)
 
 # ── tabs ──────────────────────────────────────────────────────────────────────
 
@@ -186,10 +216,9 @@ with tab_home:
                     st.error(f"Error: {e}")
 
     with crud_view:
-        v1, v2 = st.columns([3, 1])
+        v1, v2 = st.columns([3, 1], vertical_alignment="bottom")
         basket_key_v = v1.text_input("Basket key (Member_number|YYYY-MM-DD)", placeholder="1808|2015-01-15", key="bk_view")
-        v2.markdown("<br>", unsafe_allow_html=True)
-        if v2.button("Load", type="primary", key="btn_load"):
+        if v2.button("Load", type="primary", key="btn_load", width="stretch"):
             ok, msg = _valid_basket_key(basket_key_v)
             if not ok:
                 st.error(msg)
@@ -224,11 +253,17 @@ with tab_home:
                     st.error(f"Error: {e}")
 
     with crud_delete:
-        del_mode = st.radio("Delete", ["Whole basket", "One item from basket"], horizontal=True, label_visibility="collapsed")
+        del_mode = st.segmented_control(
+            "Delete mode", ["Whole basket", "One item from basket"],
+            default="Whole basket", key="del_mode_ctrl", label_visibility="collapsed",
+        )
         with st.form("delete_form"):
             d1, d2 = st.columns([3, 3])
             basket_key_d = d1.text_input("Basket key", placeholder="1808|2015-01-15")
-            item_d = d2.selectbox("Item to remove", items_list) if del_mode == "One item from basket" else None
+            if del_mode == "One item from basket":
+                item_d = d2.selectbox("Item to remove", items_list)
+            else:
+                item_d = None
             confirmed  = st.checkbox("I understand this action is irreversible")
             submitted_d = st.form_submit_button("Delete", type="primary")
         if submitted_d:
@@ -258,10 +293,10 @@ with tab_home:
 
     # ── data table ────────────────────────────────────────────────────────────
     st.markdown("#### 📋 Transaction Records — newest first")
-    fc1, fc2, fc3 = st.columns([3, 2, 1])
-    search    = fc1.text_input("Search item",   placeholder="e.g. whole milk",   label_visibility="collapsed")
-    member_in = fc2.text_input("Member number", placeholder="e.g. 1808",         label_visibility="collapsed")
-    limit_sel = fc3.selectbox("Rows", [500, 1000, 2000], label_visibility="collapsed")
+    fc1, fc2, fc3 = st.columns([3, 2, 1], vertical_alignment="bottom")
+    search    = fc1.text_input("Search by item name", placeholder="e.g. whole milk")
+    member_in = fc2.text_input("Filter by member number", placeholder="e.g. 1808")
+    limit_sel = fc3.selectbox("Max rows", [500, 1000, 2000])
 
     df_rec = get_all_records(2000)
     if search:
@@ -367,6 +402,8 @@ with tab_dash:
     def _all_items() -> list:
         return analytics.item_frequency()["item_name"].tolist()
 
+    _month_names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+
     with st.container(border=True):
         f1, f2, f3 = st.columns([3, 1, 1])
         date_range = f1.date_input("Date range", value=[], key="rpt_date")
@@ -375,7 +412,8 @@ with tab_dash:
         year  = f2.selectbox("Year", [None, 2014, 2015],
                              format_func=lambda x: "All" if x is None else str(x), key="rpt_year")
         month = f3.selectbox("Month", [None] + list(range(1, 13)),
-                             format_func=lambda x: "All" if x is None else str(x), key="rpt_month")
+                             format_func=lambda x: "All" if x is None else _month_names[x - 1],
+                             key="rpt_month")
 
         f4, f5 = st.columns([1, 2])
         member_raw = f4.text_input("Member ID", placeholder="e.g. 1808", key="rpt_member")
@@ -389,6 +427,21 @@ with tab_dash:
     F  = dict(start_date=start, end_date=end, year=year, month=month,
               member_number=member_number, item=item_filter)
     _f = tuple(sorted(F.items()))
+
+    # active filter indicator
+    _active = []
+    if start or end:
+        _active.append(f"Date: {start or '…'} → {end or '…'}")
+    if year:
+        _active.append(f"Year: {year}")
+    if month:
+        _active.append(f"Month: {_month_names[month - 1]}")
+    if member_number:
+        _active.append(f"Member: #{member_number}")
+    if item_filter:
+        _active.append(f"Item: {item_filter}")
+    if _active:
+        st.info("Filtered — " + " · ".join(_active))
 
     # ── KPI row ───────────────────────────────────────────────────────────────
 
@@ -412,7 +465,7 @@ with tab_dash:
         k2.metric("Members",      f"{totals['unique_members']:,}")
         k3.metric("Items",        f"{totals['unique_items']:,}")
         k4.metric("Baskets",      f"{totals['baskets']:,}")
-        k5.metric("Avg basket",   f"{avg_bsz:.1f} items")
+        k5.metric("Avg basket",   f"{round(avg_bsz)} items")
 
     # ═════════════════════════════════════════════════════════════════════════
     # ★ Purchasing Behavior
@@ -496,9 +549,9 @@ with tab_dash:
                 )
                 st.plotly_chart(fig_trend, width="stretch", key="dash_trend")
 
-    # ── Breakdown charts: yearly / monthly / daily ────────────────────────────
+    # ── Breakdown charts: yearly / daily ─────────────────────────────────────
     with st.container(border=True):
-        pb_yr, pb_mo, pb_day = st.columns([1, 2, 1])
+        pb_yr, pb_day = st.columns([1, 2])
 
         # ── Yearly breakdown ──────────────────────────────────────────────────
         with pb_yr:
@@ -512,6 +565,7 @@ with tab_dash:
                     marker_color=[GREY, BLUE][: len(yr_agg)],
                     text=yr_agg["baskets"].apply(lambda v: f"{v:,}"),
                     textposition="outside",
+                    cliponaxis=False,
                     hovertemplate="<b>%{x}</b><br>%{y:,} baskets<extra></extra>",
                 ))
                 fig_yr.update_layout(
@@ -520,40 +574,6 @@ with tab_dash:
                 )
                 fig_yr.update_yaxes(showticklabels=False)
                 st.plotly_chart(fig_yr, width="stretch", key="dash_yearly")
-
-        # ── Monthly breakdown ─────────────────────────────────────────────────
-        with pb_mo:
-            if not time_df.empty:
-                mo_df = time_df.copy()
-                mo_df["year"]      = mo_df["period"].str[:4].astype(int)
-                mo_df["month_num"] = mo_df["period"].str[5:].astype(int)
-                months_abbr = ["Jan","Feb","Mar","Apr","May","Jun",
-                               "Jul","Aug","Sep","Oct","Nov","Dec"]
-                monthly = mo_df.pivot_table(index="month_num", columns="year",
-                                            values="baskets", aggfunc="sum")
-                year_colors = {2014: GREY, 2015: BLUE}
-                fig_mo = go.Figure()
-                for yr in sorted(monthly.columns):
-                    series = monthly[yr].reindex(range(1, 13))
-                    fig_mo.add_trace(go.Scatter(
-                        x=[months_abbr[m - 1] for m in series.index],
-                        y=series.values,
-                        mode="lines+markers",
-                        name=str(yr),
-                        line=dict(color=year_colors.get(yr, MUTED), width=2.5),
-                        marker=dict(size=6),
-                        hovertemplate=f"<b>{yr}</b>  %{{x}}: %{{y:,}} baskets<extra></extra>",
-                    ))
-                fig_mo.update_layout(
-                    **_layout(title=dict(text="Basket count by month", font_size=14),
-                              xaxis=dict(showgrid=False, zeroline=False,
-                                         tickfont=dict(color=MUTED),
-                                         categoryorder="array",
-                                         categoryarray=months_abbr)),
-                    yaxis_title="Baskets",
-                    height=340,
-                )
-                st.plotly_chart(fig_mo, width="stretch", key="dash_monthly")
 
         # ── Daily (day-of-week) breakdown ─────────────────────────────────────
         with pb_day:
@@ -564,6 +584,7 @@ with tab_dash:
                     marker_color=BLUE,
                     text=dow_df["baskets"].apply(lambda v: f"{v:,}"),
                     textposition="outside",
+                    cliponaxis=False,
                     hovertemplate="<b>%{x}</b><br>%{y:,} baskets<extra></extra>",
                 ))
                 fig_dow.update_layout(
@@ -666,6 +687,7 @@ with tab_dash:
                     marker_color=colors_i,
                     text=top.apply(lambda r: f"{r['frequency']:,}  ({r['pct']}%)", axis=1),
                     textposition="outside",
+                    cliponaxis=False,
                     hovertemplate="<b>%{y}</b><br>%{x:,} purchases<extra></extra>",
                 ))
                 fig.update_layout(
@@ -674,6 +696,7 @@ with tab_dash:
                               yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=12)),
                               height=chart_h),
                 )
+                fig.update_layout(margin=dict(r=160))
                 fig.update_xaxes(showticklabels=False)
                 st.plotly_chart(fig, width="stretch", key="dash_items")
 
@@ -690,6 +713,7 @@ with tab_dash:
                     marker_color=colors_b,
                     text=bot.apply(lambda r: f"{r['frequency']:,}  ({r['pct']}%)", axis=1),
                     textposition="outside",
+                    cliponaxis=False,
                     hovertemplate="<b>%{y}</b><br>%{x:,} purchases<extra></extra>",
                 ))
                 fig_bot.update_layout(
@@ -698,6 +722,7 @@ with tab_dash:
                               yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=12)),
                               height=chart_h),
                 )
+                fig_bot.update_layout(margin=dict(r=160))
                 fig_bot.update_xaxes(showticklabels=False)
                 st.plotly_chart(fig_bot, width="stretch", key="dash_items_bot")
 
@@ -771,7 +796,7 @@ with tab_dash:
             # invisible markers for hover tooltips
             fig_top50.add_trace(go.Scatter(
                 x=xs, y=ys, mode="markers",
-                marker=dict(size=[s + 10 for s in emoji_sizes], color="rgba(0,0,0,0)"),
+                marker=dict(size=[max(s + 10, 36) for s in emoji_sizes], color="rgba(0,0,0,0)"),
                 hovertemplate=[
                     f"<b>#{int(r['member_number'])}</b><br>"
                     f"Rank {i+1}  ·  {int(r['total_purchases']):,} purchases<extra></extra>"
@@ -844,6 +869,40 @@ with tab_dash:
                 showlegend=False,
             )
             st.plotly_chart(fig_hist, width="stretch", key="dash_purchases_dist")
+
+            # ── Row 3: Shopping trips distribution (% of members by trip count) ─
+            trip_counts = member_df["baskets"].value_counts().sort_index()
+            trip_counts = trip_counts[trip_counts.index <= 20]
+            total_m = len(member_df)
+            trip_pct = (trip_counts / total_m * 100).round(1)
+            trip_df  = pd.DataFrame({
+                "trips": trip_counts.index.tolist(),
+                "pct":   trip_pct.values.tolist(),
+                "count": trip_counts.values.tolist(),
+            })
+            # highlight bars in the top third of % values (peak range)
+            thresh = trip_df["pct"].nlargest(max(1, len(trip_df) // 3)).min()
+            trip_colors = [BLUE if p >= thresh else GREY for p in trip_df["pct"]]
+            fig_trips = go.Figure(go.Bar(
+                x=trip_df["trips"],
+                y=trip_df["pct"],
+                marker=dict(color=trip_colors, line=dict(color="white", width=1)),
+                text=trip_df["pct"].apply(lambda v: f"{v:.0f}%"),
+                textposition="outside",
+                cliponaxis=False,
+                hovertemplate="<b>%{x} trip(s)</b><br>%{y:.1f}% of members<extra></extra>",
+            ))
+            fig_trips.update_layout(
+                **_layout(
+                    title=dict(text="Share of members by number of shopping trips", font_size=14),
+                    xaxis=dict(showgrid=False, zeroline=False, dtick=1, tickfont=dict(color=MUTED)),
+                ),
+                xaxis_title="Shopping trips per member",
+                yaxis_title="% of members",
+                height=360,
+                showlegend=False,
+            )
+            st.plotly_chart(fig_trips, width="stretch", key="dash_trips_dist")
 
 
     _pdf_secs.append({"title": "Top 20 Most Active Members", "fig": fig_top50, "df": member_df.head(20)[["member_number", "total_purchases", "baskets"]]})
@@ -1135,8 +1194,6 @@ with tab_dash:
 # ═════════════════════════════════════════════════════════════════════════════
 
 with tab_docs:
-    st.caption("WM9QF-15 Programming for Artificial Intelligence · Warwick WMG")
-
     doc_tabs = st.tabs([
         "🏗️ Architecture", "⭐ Star Schema", "🔄 Data Flow",
         "🧪 Test Evidence", "📐 Methodology", "🧮 Algorithms", "🏛️ OOP Design",
@@ -1144,20 +1201,18 @@ with tab_docs:
 
     with doc_tabs[0]:
         st.header("System Architecture")
-        st.markdown("The system follows a **layered architecture** with strict separation of concerns.")
+        st.markdown("The system follows a **layered architecture** with strict separation of concerns. All UI lives in a single `app.py` file, structured as three top-level tabs.")
         st.graphviz_chart("""
 digraph Architecture {
     rankdir=TB
     node [shape=box style=filled fontname="Helvetica" fontsize=11]
     edge [fontsize=10]
     subgraph cluster_ui {
-        label="Presentation Layer  (Streamlit)"
+        label="Presentation Layer  (app.py — 3 tabs)"
         style=filled fillcolor="#e8f0fe"
-        Home       [label="app.py\\nHome · CRUD · Dashboard"  fillcolor="#c5d8ff"]
-        Report     [label="pages/Report.py\\nAnalytics Dashboard" fillcolor="#c5d8ff"]
-        SQL        [label="pages/3_Records_SQL.py"             fillcolor="#c5d8ff"]
-        Algo       [label="pages/5_Algorithm.py"              fillcolor="#c5d8ff"]
-        Export     [label="pages/6_Export.py"                 fillcolor="#c5d8ff"]
+        TabHome [label="🏠 Home\\nCRUD · Export"             fillcolor="#c5d8ff"]
+        TabDash [label="📊 Dashboard\\nKPIs · Charts · PDF"  fillcolor="#c5d8ff"]
+        TabDocs [label="📄 Documentation\\nArch · Tests"     fillcolor="#c5d8ff"]
     }
     subgraph cluster_service {
         label="Service Layer  (src/)"
@@ -1166,6 +1221,7 @@ digraph Architecture {
         Analytics2 [label="BasketAnalytics"            fillcolor="#b7f0b7"]
         Algo2      [label="CooccurrenceGraph"          fillcolor="#b7f0b7"]
         Forecast   [label="Forecaster"                 fillcolor="#b7f0b7"]
+        Exporter   [label="ReportExporter"             fillcolor="#b7f0b7"]
     }
     subgraph cluster_data {
         label="Data Layer  (src/)"
@@ -1181,9 +1237,9 @@ digraph Architecture {
         SQLite [label="basket.db\\n(SQLite)" fillcolor="#ffb7b7" shape=cylinder]
         CSV    [label="Supermarket_dataset_PAI.csv" fillcolor="#ffb7b7" shape=note]
     }
-    Home -> Pipeline; Home -> Repo; Home -> Analytics2
-    Report -> Analytics2
-    SQL -> DBMgr; Algo -> Algo2; Export -> Analytics2
+    TabHome -> Pipeline; TabHome -> Repo; TabHome -> Exporter
+    TabDash -> Analytics2; TabDash -> Algo2; TabDash -> Forecast; TabDash -> Exporter
+    TabDocs -> DBMgr
     Pipeline -> Loader -> CSV
     Pipeline -> Cleaner; Pipeline -> Repo
     Analytics2 -> DBMgr; Repo -> DBMgr; DBMgr -> SQLite
@@ -1193,12 +1249,14 @@ digraph Architecture {
         st.markdown("""
 | Decision | Rationale |
 |---|---|
+| Single-page app (`app.py`) | All features in one file — no routing complexity, easier to deploy |
 | SQLite (not MySQL) | Zero-install, file-portable, runs on Streamlit Cloud |
-| `BasketRepository` owns all SQL | Pages never contain SQL — single responsibility |
+| `BasketRepository` owns all SQL | UI tabs never contain SQL — single responsibility |
 | `DataPipeline` as facade | Hides load→clean→store wiring from the UI |
 | `@st.cache_resource` for DB | One connection shared across all reruns |
 | `@st.cache_data` for query results | Avoid re-querying on every widget interaction |
 | Abstract base classes | Open/closed principle — swap providers without changing callers |
+| `ReportExporter` for all output | Centralises CSV, Excel, Parquet, JSON and PDF generation |
 """)
 
     with doc_tabs[1]:
@@ -1410,6 +1468,10 @@ digraph OOP {
         MAForecaster   [label="MovingAverageForecaster" fillcolor="#d1c4e9"]
         Forecaster_ABC -> HoltForecaster; Forecaster_ABC -> MAForecaster
     }
+    subgraph cluster_export {
+        label="Export" style=filled fillcolor="#f3e5f5"
+        ReportExporter [fillcolor="#e1bee7"]
+    }
     DataPipeline -> DataLoader; DataPipeline -> DataCleaner; DataPipeline -> BasketRepository
     DataCleaner -> CleaningReport; BasketRepository -> DatabaseManager; BasketAnalytics -> DatabaseManager
 }
@@ -1428,4 +1490,5 @@ digraph OOP {
 | `Forecaster` (ABC) | Contract for monthly basket forecasters |
 | `HoltForecaster` | Holt double exponential smoothing via statsmodels |
 | `MovingAverageForecaster` | 3-month moving-average baseline |
+| `ReportExporter` | Generate CSV, Excel, Parquet, JSON and PDF dashboard exports |
 """)
