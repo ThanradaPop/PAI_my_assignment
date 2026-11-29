@@ -576,6 +576,55 @@ with tab_dash:
 
     _pdf_secs.append({"title": "Monthly Basket Trend", "fig": fig_trend if not time_df.empty else None, "df": time_df})
     _pdf_secs.append({"title": "Basket Size Distribution", "fig": fig_sz if not size_df.empty else None, "df": size_df})
+
+    # ── Forecast ───────────────────────────────────────────────────────────────
+    with st.container(border=True):
+        @st.cache_data
+        def _dash_fc_series(f: tuple) -> pd.Series:
+            df = analytics.monthly_basket_counts(**dict(f))
+            return df.set_index("period")["baskets"].astype(float)
+
+        series = _dash_fc_series(_f)
+        if len(series) >= 6:
+            horizon    = st.slider("Forecast horizon (months)", 1, 6, int(cfg.forecast_horizon), key="dash_horizon")
+            forecaster = make_forecaster(cfg.forecast_method)
+            fc, lo, hi = forecaster.fit_predict(series, horizon)
+            mape       = forecaster.backtest_mape(series)
+
+            hist_x = list(series.index)
+            hist_y = series.values.tolist()
+            fc_x   = [hist_x[-1]] + list(fc.index)
+            fc_y   = [hist_y[-1]] + fc.values.tolist()
+            lo_y   = [hist_y[-1]] + lo.values.tolist()
+            hi_y   = [hist_y[-1]] + hi.values.tolist()
+
+            fig_fc = go.Figure()
+            fig_fc.add_trace(go.Scatter(x=hist_x, y=hist_y, mode="lines+markers",
+                                        name="Historical", line=dict(color=NAVY, width=2.5),
+                                        marker=dict(size=5)))
+            fig_fc.add_trace(go.Scatter(x=fc_x, y=fc_y, mode="lines+markers",
+                                        name="Forecast", line=dict(color=TEAL, width=2.5, dash="dash"),
+                                        marker=dict(size=7)))
+            fig_fc.add_trace(go.Scatter(x=fc_x + fc_x[::-1],
+                                        y=hi_y + lo_y[::-1],
+                                        fill="toself", fillcolor="rgba(15,157,138,0.12)",
+                                        line=dict(color="rgba(0,0,0,0)"),
+                                        name="80% interval", showlegend=True))
+            mape_str = f"{mape:.1f}%" if str(mape) != "nan" else "N/A"
+            fig_fc.update_layout(
+                **_layout(title=dict(
+                    text=f"Monthly basket forecast (Holt linear trend) — MAPE {mape_str}",
+                    font_size=14)),
+                yaxis_title="Baskets",
+            )
+            step = max(1, len(hist_x + list(fc.index)) // 12)
+            all_x = hist_x + list(fc.index)
+            fig_fc.update_xaxes(tickvals=all_x[::step], ticktext=all_x[::step], tickangle=45)
+            st.plotly_chart(fig_fc, width="stretch", key="dash_forecast")
+            _pdf_secs.append({"title": "Monthly Basket Forecast (Holt)", "fig": fig_fc, "df": fc.reset_index().rename(columns={"index": "period", 0: "forecast"})})
+        else:
+            st.info("Need at least 6 months of data to build a forecast.")
+
     _sec_dl("purchasing_behavior", {
         "Basket Size":    size_df,
         "Monthly Trend":  time_df,
@@ -796,53 +845,6 @@ with tab_dash:
             )
             st.plotly_chart(fig_hist, width="stretch", key="dash_purchases_dist")
 
-        st.markdown(f"<p style='color:{MUTED};font-size:0.9rem;margin-top:0.5rem'>Monthly basket forecast (Holt linear trend)</p>",
-                    unsafe_allow_html=True)
-        if st.button("📈 Show basket forecast", key="dash_show_fc"):
-            @st.cache_data
-            def _dash_fc_series(f: tuple) -> pd.Series:
-                df = analytics.monthly_basket_counts(**dict(f))
-                return df.set_index("period")["baskets"].astype(float)
-
-            series = _dash_fc_series(_f)
-            if len(series) >= 6:
-                horizon    = st.slider("Forecast horizon (months)", 1, 6, int(cfg.forecast_horizon), key="dash_horizon")
-                forecaster = make_forecaster(cfg.forecast_method)
-                fc, lo, hi = forecaster.fit_predict(series, horizon)
-                mape       = forecaster.backtest_mape(series)
-
-                hist_x = list(series.index)
-                hist_y = series.values.tolist()
-                fc_x   = [hist_x[-1]] + list(fc.index)
-                fc_y   = [hist_y[-1]] + fc.values.tolist()
-                lo_y   = [hist_y[-1]] + lo.values.tolist()
-                hi_y   = [hist_y[-1]] + hi.values.tolist()
-
-                fig = go.Figure()
-                fig.add_trace(go.Scatter(x=hist_x, y=hist_y, mode="lines+markers",
-                                         name="Historical", line=dict(color=NAVY, width=2.5),
-                                         marker=dict(size=5)))
-                fig.add_trace(go.Scatter(x=fc_x, y=fc_y, mode="lines+markers",
-                                         name="Forecast", line=dict(color=TEAL, width=2.5, dash="dash"),
-                                         marker=dict(size=7)))
-                fig.add_trace(go.Scatter(x=fc_x + fc_x[::-1],
-                                         y=hi_y + lo_y[::-1],
-                                         fill="toself", fillcolor="rgba(15,157,138,0.12)",
-                                         line=dict(color="rgba(0,0,0,0)"),
-                                         name="80% interval", showlegend=True))
-                mape_str = f"{mape:.1f}%" if str(mape) != "nan" else "N/A"
-                fig.update_layout(
-                    **_layout(title=dict(
-                        text=f"Forecast: <b>{int(fc.iloc[0]):,}</b> baskets next month — MAPE {mape_str}",
-                        font_size=14)),
-                    yaxis_title="Baskets",
-                )
-                step = max(1, len(hist_x + list(fc.index)) // 12)
-                all_x = hist_x + list(fc.index)
-                fig.update_xaxes(tickvals=all_x[::step], ticktext=all_x[::step], tickangle=45)
-                st.plotly_chart(fig, width="stretch", key="dash_forecast")
-            else:
-                st.info("Need at least 6 months of data to build a forecast.")
 
     _pdf_secs.append({"title": "Top 20 Most Active Members", "fig": fig_top50, "df": member_df.head(20)[["member_number", "total_purchases", "baskets"]]})
     _sec_dl("member_activity", {
