@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 from src.analytics import BasketAnalytics
 from src.config import AppConfig
 from src.database import DatabaseManager
+from src.exporter import ReportExporter
 from src.forecast import make_forecaster  # pre-warms statsmodels for Report page
 from src.pipeline import DataPipeline
 from src.repository import BasketRepository
@@ -882,6 +883,82 @@ with tab_dash:
             st.plotly_chart(fig_net, width="stretch", key="dash_network")
             if net_df.empty:
                 st.info("Not enough pair data to build a network.")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # ★ Export
+    # ═════════════════════════════════════════════════════════════════════════
+
+    section_badge("Export", NAVY)
+
+    _exporter = ReportExporter()
+
+    @st.cache_data
+    def _export_items(f: tuple) -> bytes:
+        return _exporter.csv_bytes(analytics.item_frequency(**dict(f)))
+
+    @st.cache_data
+    def _export_members(f: tuple) -> bytes:
+        return _exporter.csv_bytes(analytics.member_activity(**dict(f)))
+
+    @st.cache_data
+    def _export_pairs(f: tuple) -> bytes:
+        return _exporter.csv_bytes(analytics.common_pairs(top_k=200, **dict(f)))
+
+    @st.cache_data
+    def _export_activity(f: tuple) -> bytes:
+        return _exporter.csv_bytes(analytics.basket_activity_over_time("month", **dict(f)))
+
+    @st.cache_data
+    def _export_excel(f: tuple) -> bytes:
+        return _exporter.excel_bytes({
+            "Item Frequency":    analytics.item_frequency(**dict(f)),
+            "Member Activity":   analytics.member_activity(**dict(f)),
+            "Common Pairs":      analytics.common_pairs(top_k=200, **dict(f)),
+            "Monthly Activity":  analytics.basket_activity_over_time("month", **dict(f)),
+        })
+
+    with st.container(border=True):
+        ex1, ex2, ex3, ex4, ex5 = st.columns(5)
+        ex1.download_button(
+            "📥 Item frequency (CSV)",
+            data=_export_items(_f),
+            file_name="item_frequency.csv",
+            mime="text/csv",
+            width="stretch",
+            key="dl_items",
+        )
+        ex2.download_button(
+            "📥 Member activity (CSV)",
+            data=_export_members(_f),
+            file_name="member_activity.csv",
+            mime="text/csv",
+            width="stretch",
+            key="dl_members",
+        )
+        ex3.download_button(
+            "📥 Item pairs (CSV)",
+            data=_export_pairs(_f),
+            file_name="item_pairs.csv",
+            mime="text/csv",
+            width="stretch",
+            key="dl_pairs",
+        )
+        ex4.download_button(
+            "📥 Monthly activity (CSV)",
+            data=_export_activity(_f),
+            file_name="monthly_activity.csv",
+            mime="text/csv",
+            width="stretch",
+            key="dl_activity",
+        )
+        ex5.download_button(
+            "📥 Full report (Excel)",
+            data=_export_excel(_f),
+            file_name="basket_report.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            width="stretch",
+            key="dl_excel",
+        )
 
 
 # ═════════════════════════════════════════════════════════════════════════════
