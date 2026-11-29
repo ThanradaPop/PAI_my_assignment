@@ -1,0 +1,14 @@
+streamlit>=1.35
+pandas>=2.0
+numpy>=1.26
+matplotlib>=3.8
+seaborn>=0.13
+missingno>=0.5
+scipy>=1.11
+statsmodels>=0.14
+openpyxl>=3.1
+pyyaml>=6.0
+pytest>=8.0
+ipykernel>=6.0
+networkx>=3.0
+plotly>=5.0

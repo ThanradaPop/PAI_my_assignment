@@ -14,6 +14,7 @@ class CleaningReport:
     rows_read: int
     rows_dropped_missing: int
     rows_dropped_date: int
+    items_standardised: int  
     duplicates_merged: int
 
 
@@ -31,9 +32,10 @@ class DataCleaner:
         df, dropped_missing = self._drop_missing(raw)
         df, dropped_date = self._parse_dates(df)
         df["item"] = df["itemDescription"].map(self.normalise_item)
+        standardised = int((df["item"] != df["itemDescription"]).sum())     # ← item standardised
         df, merged = self._merge_duplicates(df)
-        df["basket_key"] = df["Member_number"].astype(str) + "|" + df["Date"].dt.strftime("%Y-%m-%d")
-        report = CleaningReport(rows_read, dropped_missing, dropped_date, merged)
+        df["basket_key"] = df["Member_number"].astype(str) + "|" + df["Date"].dt.strftime("%Y-%m-%d") #basket identifier creation
+        report = CleaningReport(rows_read, dropped_missing, dropped_date, standardised, merged)   # ← items standardised
         return df, report
 
     def _drop_missing(self, df: pd.DataFrame) -> tuple[pd.DataFrame, int]:

@@ -15,9 +15,3 @@ analytics:
 forecast:
   method: holt           # holt หรือ moving_average
   horizon_months: 3
-
-llm:
-  provider: typhoon      # typhoon | ollama | template
-  model: typhoon-v2.5-30b-a3b-instruct
-  base_url: https://api.opentyphoon.ai/v1
-  temperature: 0.3
