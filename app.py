@@ -343,6 +343,25 @@ with tab_home:
 # ═════════════════════════════════════════════════════════════════════════════
 
 with tab_dash:
+    _exporter   = ReportExporter()
+    _pdf_secs: list[dict] = []          # collected for PDF export
+
+    def _sec_dl(key: str, label: str, dfs: dict[str, pd.DataFrame]) -> None:
+        """Render small CSV + Excel download buttons for one dashboard section."""
+        _c1, _c2, _ = st.columns([1, 1, 10])
+        primary_df = next(iter(dfs.values()))
+        _c1.download_button(
+            "⬇ CSV", data=_exporter.csv_bytes(primary_df),
+            file_name=f"{key}.csv", mime="text/csv",
+            key=f"dl_{key}_csv", width="stretch",
+        )
+        _c2.download_button(
+            "⬇ Excel", data=_exporter.excel_bytes(dfs),
+            file_name=f"{key}.xlsx",
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key=f"dl_{key}_xl", width="stretch",
+        )
+
     # ── filter bar ────────────────────────────────────────────────────────────
     @st.cache_data
     def _all_items() -> list:
@@ -413,9 +432,12 @@ with tab_dash:
     def _dash_dow(f: tuple) -> pd.DataFrame:
         return analytics.day_of_week_activity(**dict(f))
 
-    size_df = _dash_sizes(_f)
-    time_df = _dash_monthly(_f)
-    dow_df  = _dash_dow(_f)
+    size_df  = _dash_sizes(_f)
+    time_df  = _dash_monthly(_f)
+    dow_df   = _dash_dow(_f)
+    fig_sz   = None
+    fig_trend = None
+    fig_dow   = None
 
     # ── Original charts: basket size + monthly trend ──────────────────────────
     with st.container(border=True):
@@ -550,6 +572,15 @@ with tab_dash:
                 )
                 fig_dow.update_yaxes(showticklabels=False)
                 st.plotly_chart(fig_dow, width="stretch", key="dash_dow")
+                _pdf_secs.append({"title": "Basket Count by Day of Week", "fig": fig_dow, "df": dow_df})
+
+    _pdf_secs.append({"title": "Monthly Basket Trend", "fig": fig_trend if not time_df.empty else None, "df": time_df})
+    _pdf_secs.append({"title": "Basket Size Distribution", "fig": fig_sz if not size_df.empty else None, "df": size_df})
+    _sec_dl("purchasing_behavior", {
+        "Basket Size":    size_df,
+        "Monthly Trend":  time_df,
+        "Day of Week":    dow_df,
+    })
 
     # ═════════════════════════════════════════════════════════════════════════
     # ★ Item Popularity
@@ -562,6 +593,8 @@ with tab_dash:
         return analytics.item_frequency(**dict(f))
 
     item_df = _dash_items(_f)
+    fig     = None   # top-N items figure (used for PDF)
+    top     = pd.DataFrame()
 
     if not item_df.empty:
         top_n = 15
@@ -642,6 +675,14 @@ with tab_dash:
                 height=460,
             )
             st.plotly_chart(fig_tm, width="stretch", key="dash_treemap")
+            _pdf_secs.append({"title": "Item Popularity — All Items Treemap", "fig": fig_tm, "df": item_df[["item_name", "frequency"]].head(30)})
+
+    _pdf_secs.append({"title": f"Top {top_n} Most Purchased Items", "fig": fig, "df": top.iloc[::-1][["item_name", "frequency", "pct"]]})
+    _sec_dl("item_popularity", {
+        f"Top {top_n} Items":    item_df.head(top_n),
+        f"Bottom {bot_n} Items": item_df.tail(bot_n),
+        "All Items":             item_df,
+    })
 
     # ═════════════════════════════════════════════════════════════════════════
     # ★ Repeat Purchase & Basket Pattern
@@ -654,6 +695,7 @@ with tab_dash:
         return analytics.member_activity(**dict(f))
 
     member_df = _dash_members(_f)
+    fig_top50 = None
 
     with st.container(border=True):
         if not member_df.empty:
@@ -758,6 +800,12 @@ with tab_dash:
                 st.plotly_chart(fig, width="stretch", key="dash_forecast")
             else:
                 st.info("Need at least 6 months of data to build a forecast.")
+
+    _pdf_secs.append({"title": "Top 50 Most Active Members", "fig": fig_top50, "df": member_df.head(50)[["member_number", "total_purchases", "basket_count"]]})
+    _sec_dl("member_activity", {
+        "Top 50 Members": member_df.head(50),
+        "All Members":    member_df,
+    })
 
     # ═════════════════════════════════════════════════════════════════════════
     # ★ Relationship Between Items
@@ -961,80 +1009,79 @@ with tab_dash:
             if net_df.empty:
                 st.info("Not enough pair data to build a network.")
 
+    _pdf_secs.append({"title": "Common Item Pairs", "fig": None, "df": analytics.common_pairs(top_k=50, **dict(_f))})
+    _sec_dl("relationships", {
+        "Common Pairs":  analytics.common_pairs(top_k=200, **dict(_f)),
+        "Also Bought":   analytics.also_bought(selected, **dict(_f)) if "selected" in dir() and selected else pd.DataFrame(),
+    })
+
     # ═════════════════════════════════════════════════════════════════════════
     # ★ Export
     # ═════════════════════════════════════════════════════════════════════════
 
     section_badge("Export", NAVY)
 
-    _exporter = ReportExporter()
+    with st.container(border=True):
+        st.markdown("##### Export dashboard to PDF")
+        st.caption("Renders all charts and data tables into a single PDF report.")
+        if st.button("🖨 Generate PDF report", key="btn_gen_pdf"):
+            with st.spinner("Rendering charts — this may take 20–30 seconds…"):
+                try:
+                    _pdf_data = _exporter.dashboard_pdf_bytes(
+                        _pdf_secs, title="Basket Analytics Dashboard"
+                    )
+                    st.session_state["_dash_pdf"] = _pdf_data
+                except Exception as _pdf_err:
+                    st.error(f"PDF generation failed: {_pdf_err}")
 
-    @st.cache_data
-    def _export_items(f: tuple) -> bytes:
-        return _exporter.csv_bytes(analytics.item_frequency(**dict(f)))
+        if "_dash_pdf" in st.session_state:
+            st.download_button(
+                "⬇ Download PDF",
+                data=st.session_state["_dash_pdf"],
+                file_name=f"dashboard_{date.today()}.pdf",
+                mime="application/pdf",
+                key="dl_dash_pdf",
+                type="primary",
+            )
 
-    @st.cache_data
-    def _export_members(f: tuple) -> bytes:
-        return _exporter.csv_bytes(analytics.member_activity(**dict(f)))
-
-    @st.cache_data
-    def _export_pairs(f: tuple) -> bytes:
-        return _exporter.csv_bytes(analytics.common_pairs(top_k=200, **dict(f)))
-
-    @st.cache_data
-    def _export_activity(f: tuple) -> bytes:
-        return _exporter.csv_bytes(analytics.basket_activity_over_time("month", **dict(f)))
-
-    @st.cache_data
-    def _export_excel(f: tuple) -> bytes:
-        return _exporter.excel_bytes({
-            "Item Frequency":    analytics.item_frequency(**dict(f)),
-            "Member Activity":   analytics.member_activity(**dict(f)),
-            "Common Pairs":      analytics.common_pairs(top_k=200, **dict(f)),
-            "Monthly Activity":  analytics.basket_activity_over_time("month", **dict(f)),
-        })
-
+    st.markdown("##### Export individual datasets")
     with st.container(border=True):
         ex1, ex2, ex3, ex4, ex5 = st.columns(5)
         ex1.download_button(
-            "📥 Item frequency (CSV)",
-            data=_export_items(_f),
-            file_name="item_frequency.csv",
-            mime="text/csv",
-            width="stretch",
-            key="dl_items",
+            "📥 Item frequency",
+            data=_exporter.csv_bytes(analytics.item_frequency(**dict(_f))),
+            file_name="item_frequency.csv", mime="text/csv",
+            width="stretch", key="dl_items",
         )
         ex2.download_button(
-            "📥 Member activity (CSV)",
-            data=_export_members(_f),
-            file_name="member_activity.csv",
-            mime="text/csv",
-            width="stretch",
-            key="dl_members",
+            "📥 Member activity",
+            data=_exporter.csv_bytes(analytics.member_activity(**dict(_f))),
+            file_name="member_activity.csv", mime="text/csv",
+            width="stretch", key="dl_members",
         )
         ex3.download_button(
-            "📥 Item pairs (CSV)",
-            data=_export_pairs(_f),
-            file_name="item_pairs.csv",
-            mime="text/csv",
-            width="stretch",
-            key="dl_pairs",
+            "📥 Item pairs",
+            data=_exporter.csv_bytes(analytics.common_pairs(top_k=200, **dict(_f))),
+            file_name="item_pairs.csv", mime="text/csv",
+            width="stretch", key="dl_pairs",
         )
         ex4.download_button(
-            "📥 Monthly activity (CSV)",
-            data=_export_activity(_f),
-            file_name="monthly_activity.csv",
-            mime="text/csv",
-            width="stretch",
-            key="dl_activity",
+            "📥 Monthly activity",
+            data=_exporter.csv_bytes(analytics.basket_activity_over_time("month", **dict(_f))),
+            file_name="monthly_activity.csv", mime="text/csv",
+            width="stretch", key="dl_activity",
         )
         ex5.download_button(
             "📥 Full report (Excel)",
-            data=_export_excel(_f),
+            data=_exporter.excel_bytes({
+                "Item Frequency":   analytics.item_frequency(**dict(_f)),
+                "Member Activity":  analytics.member_activity(**dict(_f)),
+                "Common Pairs":     analytics.common_pairs(top_k=200, **dict(_f)),
+                "Monthly Activity": analytics.basket_activity_over_time("month", **dict(_f)),
+            }),
             file_name="basket_report.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            width="stretch",
-            key="dl_excel",
+            width="stretch", key="dl_excel",
         )
 
 
