@@ -700,9 +700,9 @@ with tab_dash:
     with st.container(border=True):
         if not member_df.empty:
             # ── Row 1: Top 50 most active members — person-icon grid (10×5) ──
-            top50m  = member_df.head(50).copy().reset_index(drop=True)
+            top50m  = member_df.head(20).copy().reset_index(drop=True)
             n       = len(top50m)
-            cols_n  = 10
+            cols_n  = 5
             max_p   = float(top50m["total_purchases"].max())
             min_p   = float(top50m["total_purchases"].min())
 
@@ -754,7 +754,7 @@ with tab_dash:
                 )
 
             fig_top50.update_layout(
-                title=dict(text="Top 50 most active members",
+                title=dict(text="Top 20 most active members",
                            font=dict(size=14, color=NAVY, family="Inter, Arial, sans-serif")),
                 paper_bgcolor="white", plot_bgcolor="white",
                 xaxis=dict(visible=False, range=[-0.8, cols_n - 0.2]),
@@ -841,9 +841,9 @@ with tab_dash:
             else:
                 st.info("Need at least 6 months of data to build a forecast.")
 
-    _pdf_secs.append({"title": "Top 50 Most Active Members", "fig": fig_top50, "df": member_df.head(50)[["member_number", "total_purchases", "baskets"]]})
+    _pdf_secs.append({"title": "Top 20 Most Active Members", "fig": fig_top50, "df": member_df.head(20)[["member_number", "total_purchases", "baskets"]]})
     _sec_dl("member_activity", {
-        "Top 50 Members": member_df.head(50),
+        "Top 20 Members": member_df.head(20),
         "All Members":    member_df,
     })
 
