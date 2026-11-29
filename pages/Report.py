@@ -1,5 +1,6 @@
 """Filterable analytics dashboard — Plotly interactive charts."""
 
+import networkx as nx
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -158,7 +159,6 @@ with pb1:
         fig.update_layout(
             **_layout(title=dict(text=f"Most baskets have <b>{mode_size}</b> distinct item(s)", font_size=14)),
             xaxis_title="Items per basket",
-            yaxis=dict(showgrid=True, gridcolor=LIGHT, zeroline=False, tickfont=dict(color=MUTED)),
         )
         fig.update_yaxes(showticklabels=False)
         st.plotly_chart(fig, width="stretch", key="chart_size")
@@ -212,10 +212,10 @@ if not time_df.empty:
         title = "Monthly basket activity"
 
     fig.update_layout(
-        **_layout(title=dict(text=title, font_size=14)),
-        xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED),
-                   categoryorder="array",
-                   categoryarray=months_abbr),
+        **_layout(title=dict(text=title, font_size=14),
+                  xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED),
+                             categoryorder="array",
+                             categoryarray=months_abbr)),
         yaxis_title="Baskets",
     )
     st.plotly_chart(fig, width="stretch", key="chart_monthly")
@@ -466,3 +466,125 @@ with ri2:
         st.plotly_chart(fig, width="stretch", key="chart_also")
     else:
         st.info("No co-purchase data for this item.")
+
+# ── NetworkX co-occurrence network ────────────────────────────────────────────
+
+st.markdown(
+    f"<p style='color:{MUTED};font-size:0.9rem;margin-top:1.2rem;margin-bottom:0.3rem'>"
+    "Item co-occurrence network — node size ∝ purchase frequency, "
+    "edge thickness ∝ support</p>",
+    unsafe_allow_html=True,
+)
+
+@st.cache_data
+def get_pairs_network(f: tuple, k: int) -> pd.DataFrame:
+    return analytics.common_pairs(top_k=k, **dict(f))
+
+
+if not item_df.empty:
+    net_k = st.slider("Pairs in network", 20, 150, 60, key="rpt_net_k")
+    net_df = get_pairs_network(_f, net_k)
+
+    # Build NetworkX graph with 3-D spring layout
+    G = nx.Graph()
+    freq_map = dict(zip(item_df["item_name"], item_df["frequency"]))
+    for _, row in net_df.iterrows():
+        G.add_edge(row["item_a"], row["item_b"], weight=float(row["support"]))
+    for node in G.nodes():
+        G.nodes[node]["freq"] = freq_map.get(node, 1)
+
+    import math, numpy as np
+
+    # Shell layout: hub at centre, neighbours in concentric spheres by BFS distance
+    hub = max(G.nodes(), key=lambda n: G.degree(n))
+    dist_map = nx.single_source_shortest_path_length(G, hub)
+    shells: dict[int, list] = {}
+    for node, d in dist_map.items():
+        shells.setdefault(d, []).append(node)
+
+    pos3: dict = {}
+    golden = (1 + 5 ** 0.5) / 2  # golden ratio for Fibonacci sphere
+    for level, shell_nodes in shells.items():
+        r = 0.0 if level == 0 else 1.0 * level
+        n = len(shell_nodes)
+        for i, node in enumerate(shell_nodes):
+            if n == 1:
+                phi, theta = math.pi / 2, 0.0
+            else:
+                phi   = math.acos(1 - 2 * (i + 0.5) / n)
+                theta = 2 * math.pi * golden * i
+            pos3[node] = np.array([
+                r * math.sin(phi) * math.cos(theta),
+                r * math.sin(phi) * math.sin(theta),
+                r * math.cos(phi),
+            ])
+
+    # Edge traces (3-D lines)
+    max_w = max(d["weight"] for _, _, d in G.edges(data=True))
+    edge_x, edge_y, edge_z = [], [], []
+    for u, v, _ in G.edges(data=True):
+        x0, y0, z0 = pos3[u][0], pos3[u][1], pos3[u][2]
+        x1, y1, z1 = pos3[v][0], pos3[v][1], pos3[v][2]
+        edge_x += [x0, x1, None]
+        edge_y += [y0, y1, None]
+        edge_z += [z0, z1, None]
+
+    edge_trace = go.Scatter3d(
+        x=edge_x, y=edge_y, z=edge_z,
+        mode="lines",
+        line=dict(color=GREY, width=1.5),
+        hoverinfo="none",
+        showlegend=False,
+    )
+
+    # Node trace (3-D scatter)
+    node_x, node_y, node_z, node_text, node_size, node_color = [], [], [], [], [], []
+    max_freq = max(d["freq"] for _, d in G.nodes(data=True))
+    for node, data in G.nodes(data=True):
+        x, y, z = pos3[node][0], pos3[node][1], pos3[node][2]
+        node_x.append(x); node_y.append(y); node_z.append(z)
+        node_text.append(f"<b>{node}</b><br>frequency: {data['freq']:,}")
+        node_size.append(6 + 20 * data["freq"] / max_freq)
+        node_color.append(data["freq"])
+
+    node_trace = go.Scatter3d(
+        x=node_x, y=node_y, z=node_z,
+        mode="markers+text",
+        text=[n if G.nodes[n]["freq"] / max_freq > 0.25 else "" for n in G.nodes()],
+        textposition="top center",
+        textfont=dict(size=9, color=NAVY),
+        hovertext=node_text,
+        hoverinfo="text",
+        marker=dict(
+            size=node_size,
+            color=node_color,
+            colorscale=[[0, GREY], [0.5, "#7BA7E8"], [1, BLUE]],
+            showscale=True,
+            colorbar=dict(title="Frequency", thickness=12, len=0.5, x=1.02),
+            line=dict(color="white", width=0.8),
+            opacity=0.9,
+        ),
+        showlegend=False,
+    )
+
+    axis_style = dict(showgrid=False, zeroline=False, showticklabels=False,
+                      showbackground=False, showspikes=False)
+    fig_net = go.Figure(data=[edge_trace, node_trace])
+    fig_net.update_layout(
+        title=dict(text=f"Co-occurrence network — top {net_k} pairs (3-D, drag to rotate)",
+                   font=dict(size=14, color=NAVY, family="Inter, Arial, sans-serif")),
+        paper_bgcolor="white",
+        height=620,
+        margin=dict(l=0, r=0, t=50, b=0),
+        scene=dict(xaxis=axis_style, yaxis=axis_style, zaxis=axis_style,
+                   bgcolor="white",
+                   camera=dict(
+                       eye=dict(x=0.1, y=0.1, z=2.5),
+                       up=dict(x=0, y=1, z=0),
+                   ),
+                   aspectmode="cube"),
+        hoverlabel=dict(bgcolor="white", font_size=12),
+    )
+    st.plotly_chart(fig_net, width="stretch", key="chart_network")
+    if net_df.empty:
+        st.info("Not enough pair data to build a network.")

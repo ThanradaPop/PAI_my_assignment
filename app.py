@@ -7,7 +7,8 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
-import plotly.graph_objects as _go  # pre-warms plotly for Report page
+import networkx as nx
+import plotly.graph_objects as go
 
 from src.analytics import BasketAnalytics
 from src.config import AppConfig
@@ -66,6 +67,42 @@ def run_pytest() -> tuple[str, int]:
         capture_output=True, text=True, cwd="."
     )
     return result.stdout + result.stderr, result.returncode
+
+
+# ── dashboard colour palette + helpers ───────────────────────────────────────
+
+NAVY  = "#051C2C"
+BLUE  = "#2251FF"
+TEAL  = "#0F9D8A"
+AMBER = "#E07B00"
+GREY  = "#B3B9BF"
+LIGHT = "#E6E8EA"
+MUTED = "#5E6A75"
+
+
+def _layout(**extra) -> dict:
+    """Base Plotly layout — white background, light grid, navy font."""
+    base = dict(
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        font=dict(family="Inter, Arial, sans-serif", size=13, color=NAVY),
+        margin=dict(l=20, r=20, t=50, b=30),
+        xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
+        yaxis=dict(showgrid=True, gridcolor=LIGHT, zeroline=False, tickfont=dict(color=MUTED)),
+        hoverlabel=dict(bgcolor="white", font_size=13),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+    )
+    base.update(extra)
+    return base
+
+
+def section_badge(label: str, color: str) -> None:
+    st.markdown(f"""
+<div style="display:inline-block;background:{color};color:white;
+     padding:0.3rem 1.1rem;border-radius:6px;font-weight:700;
+     font-size:1rem;margin:1.4rem 0 0.6rem 0;letter-spacing:0.02em">
+  ★ {label}
+</div>""", unsafe_allow_html=True)
 
 
 # ── header ────────────────────────────────────────────────────────────────────
@@ -224,23 +261,627 @@ with tab_home:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# DASHBOARD — link to Report page
+# DASHBOARD — inline analytics
 # ═════════════════════════════════════════════════════════════════════════════
 
 with tab_dash:
-    st.markdown("""
-    <div style="text-align:center;padding:3rem 0 2rem 0">
-      <div style="font-size:4rem">📊</div>
-      <h2 style="color:#051C2C;font-size:1.6rem">Analytics Dashboard</h2>
-      <p style="color:#5E6A75;font-size:1rem;max-width:520px;margin:0 auto 1.5rem auto">
-        Filterable KPI dashboard covering purchasing behavior,
-        item popularity, basket patterns, and item relationships.
-      </p>
-    </div>""", unsafe_allow_html=True)
+    # ── filter bar ────────────────────────────────────────────────────────────
+    @st.cache_data
+    def _all_items() -> list:
+        return analytics.item_frequency()["item_name"].tolist()
 
-    _, btn_col, _ = st.columns([2, 2, 2])
-    with btn_col:
-        st.page_link("pages/Report.py", label="Open Analytics Dashboard →", icon="📊")
+    with st.container(border=True):
+        f1, f2, f3 = st.columns([3, 1, 1])
+        date_range = f1.date_input("Date range", value=[], key="rpt_date")
+        start = str(date_range[0]) if len(date_range) > 0 else None
+        end   = str(date_range[1]) if len(date_range) > 1 else None
+        year  = f2.selectbox("Year", [None, 2014, 2015],
+                             format_func=lambda x: "All" if x is None else str(x), key="rpt_year")
+        month = f3.selectbox("Month", [None] + list(range(1, 13)),
+                             format_func=lambda x: "All" if x is None else str(x), key="rpt_month")
+
+        f4, f5 = st.columns([1, 2])
+        member_raw = f4.text_input("Member ID", placeholder="e.g. 1808", key="rpt_member")
+        item_sel   = f5.selectbox("Item", [None] + _all_items(),
+                                  format_func=lambda x: "All" if x is None else x,
+                                  key="rpt_item")
+
+    member_number = int(member_raw.strip()) if member_raw.strip().isdigit() else None
+    item_filter   = item_sel
+
+    F  = dict(start_date=start, end_date=end, year=year, month=month,
+              member_number=member_number, item=item_filter)
+    _f = tuple(sorted(F.items()))
+
+    # ── KPI row ───────────────────────────────────────────────────────────────
+
+    @st.cache_data
+    def _dash_totals(f: tuple) -> dict:
+        return analytics.totals(**dict(f))
+
+    @st.cache_data
+    def _dash_avg_basket(f: tuple) -> float:
+        df = analytics.basket_size_distribution(**dict(f))
+        if df.empty:
+            return 0.0
+        return float((df["distinct_items"] * df["basket_count"]).sum() / df["basket_count"].sum())
+
+    totals  = _dash_totals(_f)
+    avg_bsz = _dash_avg_basket(_f)
+
+    with st.container(border=True):
+        k1, k2, k3, k4, k5 = st.columns(5)
+        k1.metric("Transactions", f"{totals['records']:,}")
+        k2.metric("Members",      f"{totals['unique_members']:,}")
+        k3.metric("Items",        f"{totals['unique_items']:,}")
+        k4.metric("Baskets",      f"{totals['baskets']:,}")
+        k5.metric("Avg basket",   f"{avg_bsz:.1f} items")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # ★ Purchasing Behavior
+    # ═════════════════════════════════════════════════════════════════════════
+
+    section_badge("Purchasing Behavior", NAVY)
+
+    @st.cache_data
+    def _dash_sizes(f: tuple) -> pd.DataFrame:
+        return analytics.basket_size_distribution(**dict(f))
+
+    @st.cache_data
+    def _dash_monthly(f: tuple) -> pd.DataFrame:
+        return analytics.basket_activity_over_time("month", **dict(f))
+
+    @st.cache_data
+    def _dash_dow(f: tuple) -> pd.DataFrame:
+        return analytics.day_of_week_activity(**dict(f))
+
+    size_df = _dash_sizes(_f)
+    time_df = _dash_monthly(_f)
+    dow_df  = _dash_dow(_f)
+
+    # ── Original charts: basket size + monthly trend ──────────────────────────
+    with st.container(border=True):
+        pb1, pb2 = st.columns(2)
+
+        with pb1:
+            if not size_df.empty:
+                mode_size = int(size_df.loc[size_df["basket_count"].idxmax(), "distinct_items"])
+                colors_s  = [BLUE if s == mode_size else GREY for s in size_df["distinct_items"]]
+                fig_sz = go.Figure(go.Bar(
+                    x=size_df["distinct_items"],
+                    y=size_df["basket_count"],
+                    marker_color=colors_s,
+                    text=size_df["basket_count"].apply(lambda v: f"{v:,}"),
+                    textposition="outside",
+                    hovertemplate="<b>%{x} item(s)</b><br>%{y:,} baskets<extra></extra>",
+                ))
+                fig_sz.update_layout(
+                    **_layout(title=dict(text="Basket size distribution", font_size=14)),
+                    xaxis_title="Distinct items per basket",
+                    height=340,
+                )
+                fig_sz.update_yaxes(showticklabels=False)
+                st.plotly_chart(fig_sz, width="stretch", key="dash_size")
+
+        with pb2:
+            if not time_df.empty:
+                mo_full = time_df.copy()
+                mo_full["year"]      = mo_full["period"].str[:4].astype(int)
+                mo_full["month_num"] = mo_full["period"].str[5:].astype(int)
+                months_abbr_full = ["Jan","Feb","Mar","Apr","May","Jun",
+                                    "Jul","Aug","Sep","Oct","Nov","Dec"]
+                monthly_full = mo_full.pivot_table(index="month_num", columns="year",
+                                                   values="baskets", aggfunc="sum")
+                year_colors_full = {2014: GREY, 2015: BLUE}
+                fig_trend = go.Figure()
+                for yr in sorted(monthly_full.columns):
+                    series = monthly_full[yr].reindex(range(1, 13))
+                    fig_trend.add_trace(go.Scatter(
+                        x=[months_abbr_full[m - 1] for m in series.index],
+                        y=series.values,
+                        mode="lines+markers",
+                        name=str(yr),
+                        line=dict(color=year_colors_full.get(yr, MUTED), width=2.5),
+                        marker=dict(size=6),
+                        hovertemplate=f"<b>{yr}</b>  %{{x}}: %{{y:,}} baskets<extra></extra>",
+                    ))
+                fig_trend.update_layout(
+                    **_layout(title=dict(text="Monthly basket trend", font_size=14),
+                              xaxis=dict(showgrid=False, zeroline=False,
+                                         tickfont=dict(color=MUTED),
+                                         categoryorder="array",
+                                         categoryarray=months_abbr_full)),
+                    yaxis_title="Baskets",
+                    height=340,
+                )
+                st.plotly_chart(fig_trend, width="stretch", key="dash_trend")
+
+    # ── Breakdown charts: yearly / monthly / daily ────────────────────────────
+    with st.container(border=True):
+        pb_yr, pb_mo, pb_day = st.columns([1, 2, 1])
+
+        # ── Yearly breakdown ──────────────────────────────────────────────────
+        with pb_yr:
+            if not time_df.empty:
+                yr_df  = time_df.copy()
+                yr_df["year"] = yr_df["period"].str[:4]
+                yr_agg = yr_df.groupby("year")["baskets"].sum().reset_index()
+                fig_yr = go.Figure(go.Bar(
+                    x=yr_agg["year"],
+                    y=yr_agg["baskets"],
+                    marker_color=[GREY, BLUE][: len(yr_agg)],
+                    text=yr_agg["baskets"].apply(lambda v: f"{v:,}"),
+                    textposition="outside",
+                    hovertemplate="<b>%{x}</b><br>%{y:,} baskets<extra></extra>",
+                ))
+                fig_yr.update_layout(
+                    **_layout(title=dict(text="Basket count by year", font_size=14)),
+                    height=340,
+                )
+                fig_yr.update_yaxes(showticklabels=False)
+                st.plotly_chart(fig_yr, width="stretch", key="dash_yearly")
+
+        # ── Monthly breakdown ─────────────────────────────────────────────────
+        with pb_mo:
+            if not time_df.empty:
+                mo_df = time_df.copy()
+                mo_df["year"]      = mo_df["period"].str[:4].astype(int)
+                mo_df["month_num"] = mo_df["period"].str[5:].astype(int)
+                months_abbr = ["Jan","Feb","Mar","Apr","May","Jun",
+                               "Jul","Aug","Sep","Oct","Nov","Dec"]
+                monthly = mo_df.pivot_table(index="month_num", columns="year",
+                                            values="baskets", aggfunc="sum")
+                year_colors = {2014: GREY, 2015: BLUE}
+                fig_mo = go.Figure()
+                for yr in sorted(monthly.columns):
+                    series = monthly[yr].reindex(range(1, 13))
+                    fig_mo.add_trace(go.Scatter(
+                        x=[months_abbr[m - 1] for m in series.index],
+                        y=series.values,
+                        mode="lines+markers",
+                        name=str(yr),
+                        line=dict(color=year_colors.get(yr, MUTED), width=2.5),
+                        marker=dict(size=6),
+                        hovertemplate=f"<b>{yr}</b>  %{{x}}: %{{y:,}} baskets<extra></extra>",
+                    ))
+                fig_mo.update_layout(
+                    **_layout(title=dict(text="Basket count by month", font_size=14),
+                              xaxis=dict(showgrid=False, zeroline=False,
+                                         tickfont=dict(color=MUTED),
+                                         categoryorder="array",
+                                         categoryarray=months_abbr)),
+                    yaxis_title="Baskets",
+                    height=340,
+                )
+                st.plotly_chart(fig_mo, width="stretch", key="dash_monthly")
+
+        # ── Daily (day-of-week) breakdown ─────────────────────────────────────
+        with pb_day:
+            if not dow_df.empty:
+                fig_dow = go.Figure(go.Bar(
+                    x=dow_df["day_of_week"],
+                    y=dow_df["baskets"],
+                    marker_color=BLUE,
+                    text=dow_df["baskets"].apply(lambda v: f"{v:,}"),
+                    textposition="outside",
+                    hovertemplate="<b>%{x}</b><br>%{y:,} baskets<extra></extra>",
+                ))
+                fig_dow.update_layout(
+                    **_layout(title=dict(text="Basket count by day of week", font_size=14)),
+                    height=340,
+                )
+                fig_dow.update_yaxes(showticklabels=False)
+                st.plotly_chart(fig_dow, width="stretch", key="dash_dow")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # ★ Item Popularity
+    # ═════════════════════════════════════════════════════════════════════════
+
+    section_badge("Item Popularity", BLUE)
+
+    @st.cache_data
+    def _dash_items(f: tuple) -> pd.DataFrame:
+        return analytics.item_frequency(**dict(f))
+
+    item_df = _dash_items(_f)
+
+    if not item_df.empty:
+        top_n = 15
+        bot_n = 15
+
+        with st.container(border=True):
+            # ── Row 1: Top N (left) | Bottom N (right) ────────────────────────
+            ip1, ip2 = st.columns(2)
+            chart_h = max(380, top_n * 28)
+
+            with ip1:
+                top = item_df.head(top_n).copy()
+                top["pct"] = (top["frequency"] / item_df["frequency"].sum() * 100).round(1)
+                top = top.iloc[::-1]
+                colors_i = [BLUE if n == "whole milk" else "#7BA7E8" for n in top["item_name"]]
+                fig = go.Figure(go.Bar(
+                    x=top["frequency"],
+                    y=top["item_name"],
+                    orientation="h",
+                    marker_color=colors_i,
+                    text=top.apply(lambda r: f"{r['frequency']:,}  ({r['pct']}%)", axis=1),
+                    textposition="outside",
+                    hovertemplate="<b>%{y}</b><br>%{x:,} purchases<extra></extra>",
+                ))
+                fig.update_layout(
+                    **_layout(title=dict(text=f"Top {top_n} most purchased", font_size=14),
+                              xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
+                              yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=12)),
+                              height=chart_h),
+                )
+                fig.update_xaxes(showticklabels=False)
+                st.plotly_chart(fig, width="stretch", key="dash_items")
+
+            with ip2:
+                bot   = item_df.tail(bot_n).copy()
+                bot["pct"] = (bot["frequency"] / item_df["frequency"].sum() * 100).round(2)
+                bot   = bot.iloc[::-1]
+                colors_b = [AMBER if n == bot["item_name"].iloc[0] else "#F5C97A"
+                            for n in bot["item_name"]]
+                fig_bot = go.Figure(go.Bar(
+                    x=bot["frequency"],
+                    y=bot["item_name"],
+                    orientation="h",
+                    marker_color=colors_b,
+                    text=bot.apply(lambda r: f"{r['frequency']:,}  ({r['pct']}%)", axis=1),
+                    textposition="outside",
+                    hovertemplate="<b>%{y}</b><br>%{x:,} purchases<extra></extra>",
+                ))
+                fig_bot.update_layout(
+                    **_layout(title=dict(text=f"Bottom {bot_n} least purchased", font_size=14),
+                              xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
+                              yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=12)),
+                              height=chart_h),
+                )
+                fig_bot.update_xaxes(showticklabels=False)
+                st.plotly_chart(fig_bot, width="stretch", key="dash_items_bot")
+
+            # ── Row 2: Treemap full width ──────────────────────────────────────
+            fig_tm = go.Figure(go.Treemap(
+                labels=item_df["item_name"].tolist(),
+                parents=[""] * len(item_df),
+                values=item_df["frequency"].tolist(),
+                texttemplate="<b>%{label}</b><br>%{value:,}",
+                hovertemplate="<b>%{label}</b><br>%{value:,} purchases<extra></extra>",
+                marker=dict(
+                    colors=item_df["frequency"].tolist(),
+                    colorscale=[[0, "#D6E4FF"], [1, BLUE]],
+                    showscale=False,
+                ),
+                textfont=dict(size=11),
+                root_color="white",
+            ))
+            fig_tm.update_layout(
+                title=dict(text="All items — tile area ∝ purchase frequency",
+                           font=dict(size=14, color=NAVY, family="Inter, Arial, sans-serif")),
+                paper_bgcolor="white",
+                margin=dict(l=5, r=5, t=40, b=5),
+                height=460,
+            )
+            st.plotly_chart(fig_tm, width="stretch", key="dash_treemap")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # ★ Repeat Purchase & Basket Pattern
+    # ═════════════════════════════════════════════════════════════════════════
+
+    section_badge("Repeat Purchase & Basket Pattern", TEAL)
+
+    @st.cache_data
+    def _dash_members(f: tuple) -> pd.DataFrame:
+        return analytics.member_activity(**dict(f))
+
+    member_df = _dash_members(_f)
+
+    with st.container(border=True):
+        if not member_df.empty:
+            # ── Row 1: Top 50 most active members — horizontal bar chart ──────
+            top50m = member_df.head(50).copy().reset_index(drop=True)
+            top50m = top50m.iloc[::-1]  # reverse so rank 1 is at top
+            bar_colors = [TEAL if i >= (50 - 3) else "#7BCFC0"
+                          for i in range(len(top50m))]
+            fig_top50 = go.Figure(go.Bar(
+                x=top50m["total_purchases"],
+                y=top50m["member_number"].astype(str).apply(lambda v: f"#{v}"),
+                orientation="h",
+                marker_color=bar_colors,
+                text=top50m["total_purchases"].apply(lambda v: f"{v:,}"),
+                textposition="outside",
+                hovertemplate="<b>Member %{y}</b><br>%{x:,} purchases<extra></extra>",
+            ))
+            fig_top50.update_layout(
+                **_layout(title=dict(text="Top 50 most active members", font_size=14),
+                          xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
+                          yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=10))),
+                height=max(600, len(top50m) * 16),
+                margin=dict(l=70, r=60, t=50, b=20),
+                showlegend=False,
+            )
+            fig_top50.update_xaxes(showticklabels=False)
+            st.plotly_chart(fig_top50, width="stretch", key="dash_members_top50")
+
+            # ── Row 2: Purchases-per-member histogram + avg line ───────────────
+            avg_p = float(member_df["total_purchases"].mean())
+            fig_hist = go.Figure()
+            fig_hist.add_trace(go.Histogram(
+                x=member_df["total_purchases"],
+                nbinsx=40,
+                marker_color=TEAL,
+                opacity=0.75,
+                hovertemplate="Purchases: %{x}<br>Members: %{y}<extra></extra>",
+                name="Members",
+            ))
+            fig_hist.add_vline(
+                x=avg_p,
+                line_dash="dash",
+                line_color=AMBER,
+                line_width=2.5,
+                annotation_text=f"Avg {avg_p:.0f}",
+                annotation_position="top right",
+                annotation_font=dict(color=AMBER, size=12),
+            )
+            fig_hist.update_layout(
+                **_layout(title=dict(text="Number of purchases per member", font_size=14)),
+                xaxis_title="Total purchases",
+                yaxis_title="Members",
+                height=380,
+                showlegend=False,
+            )
+            st.plotly_chart(fig_hist, width="stretch", key="dash_purchases_dist")
+
+        st.markdown(f"<p style='color:{MUTED};font-size:0.9rem;margin-top:0.5rem'>Monthly basket forecast (Holt linear trend)</p>",
+                    unsafe_allow_html=True)
+        if st.button("📈 Show basket forecast", key="dash_show_fc"):
+            @st.cache_data
+            def _dash_fc_series(f: tuple) -> pd.Series:
+                df = analytics.monthly_basket_counts(**dict(f))
+                return df.set_index("period")["baskets"].astype(float)
+
+            series = _dash_fc_series(_f)
+            if len(series) >= 6:
+                horizon    = st.slider("Forecast horizon (months)", 1, 6, int(cfg.forecast_horizon), key="dash_horizon")
+                forecaster = make_forecaster(cfg.forecast_method)
+                fc, lo, hi = forecaster.fit_predict(series, horizon)
+                mape       = forecaster.backtest_mape(series)
+
+                hist_x = list(series.index)
+                hist_y = series.values.tolist()
+                fc_x   = [hist_x[-1]] + list(fc.index)
+                fc_y   = [hist_y[-1]] + fc.values.tolist()
+                lo_y   = [hist_y[-1]] + lo.values.tolist()
+                hi_y   = [hist_y[-1]] + hi.values.tolist()
+
+                fig = go.Figure()
+                fig.add_trace(go.Scatter(x=hist_x, y=hist_y, mode="lines+markers",
+                                         name="Historical", line=dict(color=NAVY, width=2.5),
+                                         marker=dict(size=5)))
+                fig.add_trace(go.Scatter(x=fc_x, y=fc_y, mode="lines+markers",
+                                         name="Forecast", line=dict(color=TEAL, width=2.5, dash="dash"),
+                                         marker=dict(size=7)))
+                fig.add_trace(go.Scatter(x=fc_x + fc_x[::-1],
+                                         y=hi_y + lo_y[::-1],
+                                         fill="toself", fillcolor="rgba(15,157,138,0.12)",
+                                         line=dict(color="rgba(0,0,0,0)"),
+                                         name="80% interval", showlegend=True))
+                mape_str = f"{mape:.1f}%" if str(mape) != "nan" else "N/A"
+                fig.update_layout(
+                    **_layout(title=dict(
+                        text=f"Forecast: <b>{int(fc.iloc[0]):,}</b> baskets next month — MAPE {mape_str}",
+                        font_size=14)),
+                    yaxis_title="Baskets",
+                )
+                step = max(1, len(hist_x + list(fc.index)) // 12)
+                all_x = hist_x + list(fc.index)
+                fig.update_xaxes(tickvals=all_x[::step], ticktext=all_x[::step], tickangle=45)
+                st.plotly_chart(fig, width="stretch", key="dash_forecast")
+            else:
+                st.info("Need at least 6 months of data to build a forecast.")
+
+    # ═════════════════════════════════════════════════════════════════════════
+    # ★ Relationship Between Items
+    # ═════════════════════════════════════════════════════════════════════════
+
+    section_badge("Relationship Between Items", AMBER)
+
+    @st.cache_data
+    def _dash_pairs(f: tuple, k: int) -> pd.DataFrame:
+        return analytics.common_pairs(top_k=k, **dict(f))
+
+    @st.cache_data
+    def _dash_items_list(f: tuple) -> list[str]:
+        return analytics.item_frequency(**dict(f))["item_name"].tolist()
+
+    top_k     = st.slider("Top pairs to display", 5, 25, 15, key="dash_pairs_k")
+    pairs_df  = _dash_pairs(_f, top_k)
+    items_all = _dash_items_list(_f)
+
+    with st.container(border=True):
+        ri1, ri2 = st.columns(2)
+
+        with ri1:
+            st.markdown(f"<p style='color:{MUTED};font-size:0.9rem;margin-bottom:0.3rem'>Common item pairs — by support %</p>",
+                        unsafe_allow_html=True)
+            if not pairs_df.empty:
+                d = pairs_df.head(top_k).copy()
+                d["pair"] = d["item_a"] + " + " + d["item_b"]
+                d["pct"]  = (d["support"] * 100).round(2)
+                d = d.iloc[::-1]
+                shades = [
+                    f"rgba(224,123,0,{0.4 + 0.6 * i / max(len(d) - 1, 1)})"
+                    for i in range(len(d))
+                ]
+                fig = go.Figure(go.Bar(
+                    x=d["pct"],
+                    y=d["pair"],
+                    orientation="h",
+                    marker_color=shades,
+                    text=d["pct"].apply(lambda v: f"{v:.2f}%"),
+                    textposition="outside",
+                    hovertemplate="<b>%{y}</b><br>Support: %{x:.2f}%<extra></extra>",
+                ))
+                fig.update_layout(
+                    **_layout(title=dict(text=f"Top {top_k} item pairs by co-occurrence", font_size=14),
+                              xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
+                              yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=11)),
+                              height=max(350, top_k * 32)),
+                )
+                fig.update_xaxes(showticklabels=False)
+                st.plotly_chart(fig, width="stretch", key="dash_pairs_chart")
+            else:
+                st.info("Not enough data for pair analysis.")
+
+        with ri2:
+            selected = st.selectbox("Also-bought: select item", items_all, key="dash_also")
+            st.markdown(f"<p style='color:{MUTED};font-size:0.9rem;margin-bottom:0.3rem'>What people also buy with <b>{selected}</b></p>",
+                        unsafe_allow_html=True)
+
+            @st.cache_data
+            def _dash_also(item: str, f: tuple) -> pd.DataFrame:
+                return analytics.also_bought(item, **dict(f))
+
+            also_df = _dash_also(selected, _f)
+            if not also_df.empty:
+                d = also_df.head(10).copy()
+                d["pct"] = (d["share"] * 100).round(1)
+                d = d.iloc[::-1]
+                shades2 = [
+                    f"rgba(224,123,0,{0.35 + 0.65 * i / max(len(d) - 1, 1)})"
+                    for i in range(len(d))
+                ]
+                fig = go.Figure(go.Bar(
+                    x=d["pct"],
+                    y=d["item_name"],
+                    orientation="h",
+                    marker_color=shades2,
+                    text=d["pct"].apply(lambda v: f"{v:.1f}%"),
+                    textposition="outside",
+                    hovertemplate="<b>%{y}</b><br>%{x:.1f}% of baskets<extra></extra>",
+                ))
+                fig.update_layout(
+                    **_layout(title=dict(text=f"Customers who bought '{selected}' also bought…", font_size=14),
+                              xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
+                              yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=11)),
+                              height=max(350, 10 * 32)),
+                )
+                fig.update_xaxes(showticklabels=False)
+                st.plotly_chart(fig, width="stretch", key="dash_also_chart")
+            else:
+                st.info("No co-purchase data for this item.")
+
+    # ── NetworkX co-occurrence network ────────────────────────────────────────
+
+    @st.cache_data
+    def _dash_pairs_network(f: tuple, k: int) -> pd.DataFrame:
+        return analytics.common_pairs(top_k=k, **dict(f))
+
+    if not item_df.empty:
+        with st.container(border=True):
+            net_k  = st.slider("Pairs in network", 20, 150, 60, key="dash_net_k")
+            net_df = _dash_pairs_network(_f, net_k)
+
+            G = nx.Graph()
+            freq_map = dict(zip(item_df["item_name"], item_df["frequency"]))
+            for _, row in net_df.iterrows():
+                G.add_edge(row["item_a"], row["item_b"], weight=float(row["support"]))
+            for node in G.nodes():
+                G.nodes[node]["freq"] = freq_map.get(node, 1)
+
+            import math
+            import numpy as np
+
+            hub      = max(G.nodes(), key=lambda n: G.degree(n))
+            dist_map = nx.single_source_shortest_path_length(G, hub)
+            shells: dict[int, list] = {}
+            for node, d in dist_map.items():
+                shells.setdefault(d, []).append(node)
+
+            pos3: dict = {}
+            golden = (1 + 5 ** 0.5) / 2
+            for level, shell_nodes in shells.items():
+                r = 0.0 if level == 0 else 1.0 * level
+                n = len(shell_nodes)
+                for i, node in enumerate(shell_nodes):
+                    if n == 1:
+                        phi, theta = math.pi / 2, 0.0
+                    else:
+                        phi   = math.acos(1 - 2 * (i + 0.5) / n)
+                        theta = 2 * math.pi * golden * i
+                    pos3[node] = np.array([
+                        r * math.sin(phi) * math.cos(theta),
+                        r * math.sin(phi) * math.sin(theta),
+                        r * math.cos(phi),
+                    ])
+
+            edge_x, edge_y, edge_z = [], [], []
+            for u, v, _ in G.edges(data=True):
+                x0, y0, z0 = pos3[u][0], pos3[u][1], pos3[u][2]
+                x1, y1, z1 = pos3[v][0], pos3[v][1], pos3[v][2]
+                edge_x += [x0, x1, None]
+                edge_y += [y0, y1, None]
+                edge_z += [z0, z1, None]
+
+            edge_trace = go.Scatter3d(
+                x=edge_x, y=edge_y, z=edge_z,
+                mode="lines",
+                line=dict(color=GREY, width=1.5),
+                hoverinfo="none",
+                showlegend=False,
+            )
+
+            node_x, node_y, node_z, node_text, node_size, node_color = [], [], [], [], [], []
+            max_freq = max(d["freq"] for _, d in G.nodes(data=True))
+            for node, data in G.nodes(data=True):
+                x, y, z = pos3[node][0], pos3[node][1], pos3[node][2]
+                node_x.append(x); node_y.append(y); node_z.append(z)
+                node_text.append(f"<b>{node}</b><br>frequency: {data['freq']:,}")
+                node_size.append(6 + 20 * data["freq"] / max_freq)
+                node_color.append(data["freq"])
+
+            node_trace = go.Scatter3d(
+                x=node_x, y=node_y, z=node_z,
+                mode="markers+text",
+                text=[n if G.nodes[n]["freq"] / max_freq > 0.25 else "" for n in G.nodes()],
+                textposition="top center",
+                textfont=dict(size=9, color=NAVY),
+                hovertext=node_text,
+                hoverinfo="text",
+                marker=dict(
+                    size=node_size,
+                    color=node_color,
+                    colorscale=[[0, GREY], [0.5, "#7BA7E8"], [1, BLUE]],
+                    showscale=True,
+                    colorbar=dict(title="Frequency", thickness=12, len=0.5, x=1.02),
+                    line=dict(color="white", width=0.8),
+                    opacity=0.9,
+                ),
+                showlegend=False,
+            )
+
+            axis_style = dict(showgrid=False, zeroline=False, showticklabels=False,
+                              showbackground=False, showspikes=False)
+            fig_net = go.Figure(data=[edge_trace, node_trace])
+            fig_net.update_layout(
+                title=dict(text=f"Co-occurrence network — top {net_k} pairs (3-D, drag to rotate)",
+                           font=dict(size=14, color=NAVY, family="Inter, Arial, sans-serif")),
+                paper_bgcolor="white",
+                height=620,
+                margin=dict(l=0, r=0, t=50, b=0),
+                scene=dict(xaxis=axis_style, yaxis=axis_style, zaxis=axis_style,
+                           bgcolor="#F5F7FA",
+                           camera=dict(
+                               eye=dict(x=1.2, y=1.2, z=0.8),
+                               up=dict(x=0, y=1, z=0),
+                           ),
+                           aspectmode="cube"),
+                hoverlabel=dict(bgcolor="white", font_size=12),
+            )
+            st.plotly_chart(fig_net, width="stretch", key="dash_network")
+            if net_df.empty:
+                st.info("Not enough pair data to build a network.")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
