@@ -770,8 +770,11 @@ with tab_dash:
             fig_hist.add_trace(go.Histogram(
                 x=member_df["total_purchases"],
                 nbinsx=40,
-                marker_color=TEAL,
-                opacity=0.75,
+                marker=dict(
+                    color=TEAL,
+                    line=dict(color="white", width=1.2),
+                ),
+                opacity=0.9,
                 hovertemplate="Purchases: %{x}<br>Members: %{y}<extra></extra>",
                 name="Members",
             ))
