@@ -346,7 +346,7 @@ with tab_dash:
     _exporter   = ReportExporter()
     _pdf_secs: list[dict] = []          # collected for PDF export
 
-    def _sec_dl(key: str, label: str, dfs: dict[str, pd.DataFrame]) -> None:
+    def _sec_dl(key: str, dfs: dict[str, pd.DataFrame]) -> None:
         """Render small CSV + Excel download buttons for one dashboard section."""
         _c1, _c2, _ = st.columns([1, 1, 10])
         primary_df = next(iter(dfs.values()))
@@ -699,29 +699,69 @@ with tab_dash:
 
     with st.container(border=True):
         if not member_df.empty:
-            # ── Row 1: Top 50 most active members — horizontal bar chart ──────
-            top50m = member_df.head(50).copy().reset_index(drop=True)
-            top50m = top50m.iloc[::-1]  # reverse so rank 1 is at top
-            bar_colors = [TEAL if i >= (50 - 3) else "#7BCFC0"
-                          for i in range(len(top50m))]
-            fig_top50 = go.Figure(go.Bar(
-                x=top50m["total_purchases"],
-                y=top50m["member_number"].astype(str).apply(lambda v: f"#{v}"),
-                orientation="h",
-                marker_color=bar_colors,
-                text=top50m["total_purchases"].apply(lambda v: f"{v:,}"),
-                textposition="outside",
-                hovertemplate="<b>Member %{y}</b><br>%{x:,} purchases<extra></extra>",
-            ))
-            fig_top50.update_layout(
-                **_layout(title=dict(text="Top 50 most active members", font_size=14),
-                          xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
-                          yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=10)),
-                          margin=dict(l=70, r=60, t=50, b=20)),
-                height=max(600, len(top50m) * 16),
+            # ── Row 1: Top 50 most active members — person-icon grid (10×5) ──
+            top50m  = member_df.head(50).copy().reset_index(drop=True)
+            n       = len(top50m)
+            cols_n  = 10
+            max_p   = float(top50m["total_purchases"].max())
+            min_p   = float(top50m["total_purchases"].min())
+
+            xs = [float(i % cols_n)        for i in range(n)]
+            ys = [3.0 - float(i // cols_n) * 2.4 for i in range(n)]
+            emoji_sizes = [
+                int(20 + 14 * (float(r["total_purchases"]) - min_p) / max(max_p - min_p, 1))
+                for _, r in top50m.iterrows()
+            ]
+            # badge colour: gold top-3, teal 4-10, grey rest
+            badge_colors = [
+                "#F5A623" if i < 3 else (TEAL if i < 10 else GREY)
+                for i in range(n)
+            ]
+
+            fig_top50 = go.Figure()
+            # invisible markers for hover tooltips
+            fig_top50.add_trace(go.Scatter(
+                x=xs, y=ys, mode="markers",
+                marker=dict(size=[s + 10 for s in emoji_sizes], color="rgba(0,0,0,0)"),
+                hovertemplate=[
+                    f"<b>#{int(r['member_number'])}</b><br>"
+                    f"Rank {i+1}  ·  {int(r['total_purchases']):,} purchases<extra></extra>"
+                    for i, (_, r) in enumerate(top50m.iterrows())
+                ],
                 showlegend=False,
+            ))
+            for i, (_, row) in enumerate(top50m.iterrows()):
+                # person emoji
+                fig_top50.add_annotation(
+                    x=xs[i], y=ys[i], text="👤", showarrow=False,
+                    font=dict(size=emoji_sizes[i]),
+                )
+                # rank badge (top-left)
+                fig_top50.add_annotation(
+                    x=xs[i] - 0.28, y=ys[i] + 0.52,
+                    text=f"<b>{i+1}</b>", showarrow=False,
+                    font=dict(size=7, color="white"),
+                    bgcolor=badge_colors[i], borderpad=2,
+                    bordercolor="white", borderwidth=1,
+                )
+                # member id + count below
+                fig_top50.add_annotation(
+                    x=xs[i], y=ys[i] - 0.68,
+                    text=f"<b>#{int(row['member_number'])}</b><br>{int(row['total_purchases'])}",
+                    showarrow=False,
+                    font=dict(size=8, color=NAVY, family="Inter, Arial, sans-serif"),
+                    align="center",
+                )
+
+            fig_top50.update_layout(
+                title=dict(text="Top 50 most active members",
+                           font=dict(size=14, color=NAVY, family="Inter, Arial, sans-serif")),
+                paper_bgcolor="white", plot_bgcolor="white",
+                xaxis=dict(visible=False, range=[-0.8, cols_n - 0.2]),
+                yaxis=dict(visible=False, range=[ys[-1] - 1.5, ys[0] + 1.2]),
+                height=680,
+                margin=dict(l=10, r=10, t=40, b=10),
             )
-            fig_top50.update_xaxes(showticklabels=False)
             st.plotly_chart(fig_top50, width="stretch", key="dash_members_top50")
 
             # ── Row 2: Purchases-per-member histogram + avg line ───────────────
@@ -801,7 +841,7 @@ with tab_dash:
             else:
                 st.info("Need at least 6 months of data to build a forecast.")
 
-    _pdf_secs.append({"title": "Top 50 Most Active Members", "fig": fig_top50, "df": member_df.head(50)[["member_number", "total_purchases", "basket_count"]]})
+    _pdf_secs.append({"title": "Top 50 Most Active Members", "fig": fig_top50, "df": member_df.head(50)[["member_number", "total_purchases", "baskets"]]})
     _sec_dl("member_activity", {
         "Top 50 Members": member_df.head(50),
         "All Members":    member_df,
