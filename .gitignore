@@ -1,9 +1,39 @@
+# Python
 .venv/
 .venv-1/
 __pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Database
 *.db
+*.sqlite3
+
+# Secrets & config
 .streamlit/secrets.toml
+.streamlit/secrets.toml.example
+
+# Runtime output
 logs/
 exports/
+data/processed/
+
+# macOS
 .DS_Store
+.AppleDouble
+
+# Word / Office temp files
 *.docx
+~$*
+
+# Claude Code internal
+CLAUDE.md
+.claude/
+.agents/
+
+# Dev notes (not for submission)
+docs/
+
+# Claude-generated artefacts
+Claude outputs/

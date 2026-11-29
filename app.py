@@ -674,9 +674,9 @@ with tab_dash:
             fig_top50.update_layout(
                 **_layout(title=dict(text="Top 50 most active members", font_size=14),
                           xaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=MUTED)),
-                          yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=10))),
+                          yaxis=dict(showgrid=False, zeroline=False, tickfont=dict(color=NAVY, size=10)),
+                          margin=dict(l=70, r=60, t=50, b=20)),
                 height=max(600, len(top50m) * 16),
-                margin=dict(l=70, r=60, t=50, b=20),
                 showlegend=False,
             )
             fig_top50.update_xaxes(showticklabels=False)
